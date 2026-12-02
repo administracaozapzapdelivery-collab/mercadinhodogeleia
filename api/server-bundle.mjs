@@ -2668,22 +2668,22 @@ async function listWindowsPrinters() {
   }
   const psScript = `
 $ErrorActionPreference = 'Stop'
-$defaultName = (Get-CimInstance Win32_Printer -Filter "Default = True" | Select-Object -First 1 -ExpandProperty Name)
-$items = Get-Printer | ForEach-Object {
+$items = Get-CimInstance Win32_Printer | ForEach-Object {
   [PSCustomObject]@{
     name = $_.Name
     driverName = $_.DriverName
     portName = $_.PortName
-    status = ($_.PrinterStatus -join ', ')
-    isDefault = ($_.Name -eq $defaultName)
+    status = if ($_.WorkOffline) { 'Offline' } else { 'Normal' }
+    isDefault = [bool]$_.Default
   }
 }
 $items | ConvertTo-Json -Compress
 `.trim();
+  const encoded = Buffer.from(psScript, "utf16le").toString("base64");
   const { stdout } = await execFileAsync(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", psScript],
-    { timeout: 8e3 }
+    ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+    { timeout: 15e3 }
   );
   const trimmed = stdout.trim();
   if (!trimmed) return { supported: true, printers: [] };
@@ -2775,9 +2775,10 @@ $bytes = [System.IO.File]::ReadAllBytes('${safePath}')
 [RawPrinterHelper]::SendBytesToPrinter('${safePrinter}', $bytes)
 `.trim();
   try {
+    const encoded = Buffer.from(psScript, "utf16le").toString("base64");
     await execFileAsync(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", psScript],
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
       { timeout: 15e3 }
     );
   } finally {
