@@ -2662,6 +2662,20 @@ function buildEscPosReceipt(receipt, store, options = {}) {
   }
   return Buffer.concat(chunks);
 }
+async function runPowerShell(psScript, timeoutMs = 15e3) {
+  const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+      { timeout: timeoutMs }
+    );
+    return stdout;
+  } catch (err) {
+    const detail = [err?.stderr, err?.stdout, err?.message].filter(Boolean).join(" | ").trim();
+    throw new Error(detail || "Falha ao executar PowerShell.");
+  }
+}
 async function listWindowsPrinters() {
   if (process.platform !== "win32") {
     return { supported: false, printers: [] };
@@ -2679,17 +2693,30 @@ $items = Get-CimInstance Win32_Printer | ForEach-Object {
 }
 $items | ConvertTo-Json -Compress
 `.trim();
-  const encoded = Buffer.from(psScript, "utf16le").toString("base64");
-  const { stdout } = await execFileAsync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-    { timeout: 15e3 }
-  );
-  const trimmed = stdout.trim();
-  if (!trimmed) return { supported: true, printers: [] };
-  const parsed = JSON.parse(trimmed);
-  const list = Array.isArray(parsed) ? parsed : [parsed];
-  return { supported: true, printers: list };
+  try {
+    const stdout = await runPowerShell(psScript, 15e3);
+    const trimmed = stdout.trim();
+    if (!trimmed) return { supported: true, printers: [] };
+    const parsed = JSON.parse(trimmed);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return { supported: true, printers: list };
+  } catch {
+    const { stdout: regOut } = await execFileAsync(
+      "reg.exe",
+      ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers"],
+      { timeout: 8e3 }
+    );
+    const prefix = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\\";
+    const names = regOut.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith(prefix) && l.length > prefix.length).map((l) => l.slice(prefix.length)).filter((n) => !n.includes("\\"));
+    const printers = names.map((name) => ({
+      name,
+      driverName: "Windows Printer",
+      portName: "USB/Spooler",
+      status: "Normal",
+      isDefault: false
+    }));
+    return { supported: true, printers };
+  }
 }
 async function sendRawToWindowsPrinter(printerName, rawBuffer) {
   if (process.platform !== "win32") {
@@ -2775,12 +2802,7 @@ $bytes = [System.IO.File]::ReadAllBytes('${safePath}')
 [RawPrinterHelper]::SendBytesToPrinter('${safePrinter}', $bytes)
 `.trim();
   try {
-    const encoded = Buffer.from(psScript, "utf16le").toString("base64");
-    await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-      { timeout: 15e3 }
-    );
+    await runPowerShell(psScript, 15e3);
   } finally {
     await fs2.unlink(tmpFile).catch(() => {
     });

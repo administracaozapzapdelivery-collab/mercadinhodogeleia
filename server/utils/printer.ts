@@ -389,6 +389,21 @@ export function buildEscPosReceipt(
   return Buffer.concat(chunks);
 }
 
+async function runPowerShell(psScript: string, timeoutMs = 15000): Promise<string> {
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      { timeout: timeoutMs }
+    );
+    return stdout;
+  } catch (err: any) {
+    const detail = [err?.stderr, err?.stdout, err?.message].filter(Boolean).join(' | ').trim();
+    throw new Error(detail || 'Falha ao executar PowerShell.');
+  }
+}
+
 export async function listWindowsPrinters(): Promise<{
   supported: boolean;
   printers: WindowsPrinterInfo[];
@@ -411,18 +426,36 @@ $items = Get-CimInstance Win32_Printer | ForEach-Object {
 $items | ConvertTo-Json -Compress
 `.trim();
 
-  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-    { timeout: 15000 }
-  );
-
-  const trimmed = stdout.trim();
-  if (!trimmed) return { supported: true, printers: [] };
-  const parsed = JSON.parse(trimmed);
-  const list: WindowsPrinterInfo[] = Array.isArray(parsed) ? parsed : [parsed];
-  return { supported: true, printers: list };
+  try {
+    const stdout = await runPowerShell(psScript, 15000);
+    const trimmed = stdout.trim();
+    if (!trimmed) return { supported: true, printers: [] };
+    const parsed = JSON.parse(trimmed);
+    const list: WindowsPrinterInfo[] = Array.isArray(parsed) ? parsed : [parsed];
+    return { supported: true, printers: list };
+  } catch {
+    // Fallback via Registro do Windows caso PowerShell/CIM falhe no Windows 10
+    const { stdout: regOut } = await execFileAsync(
+      'reg.exe',
+      ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers'],
+      { timeout: 8000 }
+    );
+    const prefix = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\\';
+    const names = regOut
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith(prefix) && l.length > prefix.length)
+      .map((l) => l.slice(prefix.length))
+      .filter((n) => !n.includes('\\'));
+    const printers: WindowsPrinterInfo[] = names.map((name) => ({
+      name,
+      driverName: 'Windows Printer',
+      portName: 'USB/Spooler',
+      status: 'Normal',
+      isDefault: false,
+    }));
+    return { supported: true, printers };
+  }
 }
 
 export async function sendRawToWindowsPrinter(
@@ -516,12 +549,7 @@ $bytes = [System.IO.File]::ReadAllBytes('${safePath}')
 `.trim();
 
   try {
-    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-    await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-      { timeout: 15000 }
-    );
+    await runPowerShell(psScript, 15000);
   } finally {
     await fs.unlink(tmpFile).catch(() => {});
   }
