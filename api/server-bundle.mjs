@@ -2662,11 +2662,14 @@ function buildEscPosReceipt(receipt, store, options = {}) {
   }
   return Buffer.concat(chunks);
 }
+var SYSTEM_ROOT = process.env.SystemRoot || "C:\\Windows";
+var POWERSHELL_EXE = path2.join(SYSTEM_ROOT, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+var REG_EXE = path2.join(SYSTEM_ROOT, "System32", "reg.exe");
 async function runPowerShell(psScript, timeoutMs = 15e3) {
   const encoded = Buffer.from(psScript, "utf16le").toString("base64");
   try {
     const { stdout } = await execFileAsync(
-      "powershell.exe",
+      POWERSHELL_EXE,
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
       { timeout: timeoutMs }
     );
@@ -2701,20 +2704,46 @@ $items | ConvertTo-Json -Compress
     const list = Array.isArray(parsed) ? parsed : [parsed];
     return { supported: true, printers: list };
   } catch {
-    const { stdout: regOut } = await execFileAsync(
-      "reg.exe",
-      ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers"],
+    try {
+      const { stdout: regOut } = await execFileAsync(
+        REG_EXE,
+        ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers"],
+        { timeout: 8e3 }
+      );
+      const prefix = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\\";
+      const names = regOut.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith(prefix) && l.length > prefix.length).map((l) => l.slice(prefix.length)).filter((n) => !n.includes("\\"));
+      if (names.length > 0) {
+        return {
+          supported: true,
+          printers: names.map((name) => ({
+            name,
+            driverName: "Windows Printer",
+            portName: "USB/Spooler",
+            status: "Normal",
+            isDefault: false
+          }))
+        };
+      }
+    } catch {
+    }
+    const { stdout: devOut } = await execFileAsync(
+      REG_EXE,
+      ["query", "HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Devices"],
       { timeout: 8e3 }
     );
-    const prefix = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\\";
-    const names = regOut.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith(prefix) && l.length > prefix.length).map((l) => l.slice(prefix.length)).filter((n) => !n.includes("\\"));
-    const printers = names.map((name) => ({
-      name,
-      driverName: "Windows Printer",
-      portName: "USB/Spooler",
-      status: "Normal",
-      isDefault: false
-    }));
+    const printers = [];
+    for (const line of devOut.split(/\r?\n/)) {
+      const m = line.match(/^\s+(.+?)\s+REG_SZ\s+(.+)$/);
+      if (m) {
+        printers.push({
+          name: m[1].trim(),
+          driverName: "Windows Printer",
+          portName: m[2].trim(),
+          status: "Normal",
+          isDefault: false
+        });
+      }
+    }
     return { supported: true, printers };
   }
 }

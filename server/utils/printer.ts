@@ -389,11 +389,15 @@ export function buildEscPosReceipt(
   return Buffer.concat(chunks);
 }
 
+const SYSTEM_ROOT = process.env.SystemRoot || 'C:\\Windows';
+const POWERSHELL_EXE = path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const REG_EXE = path.join(SYSTEM_ROOT, 'System32', 'reg.exe');
+
 async function runPowerShell(psScript: string, timeoutMs = 15000): Promise<string> {
   const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
   try {
     const { stdout } = await execFileAsync(
-      'powershell.exe',
+      POWERSHELL_EXE,
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
       { timeout: timeoutMs }
     );
@@ -434,26 +438,55 @@ $items | ConvertTo-Json -Compress
     const list: WindowsPrinterInfo[] = Array.isArray(parsed) ? parsed : [parsed];
     return { supported: true, printers: list };
   } catch {
-    // Fallback via Registro do Windows caso PowerShell/CIM falhe no Windows 10
-    const { stdout: regOut } = await execFileAsync(
-      'reg.exe',
-      ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers'],
+    // Fallback 1: HKLM Printers
+    try {
+      const { stdout: regOut } = await execFileAsync(
+        REG_EXE,
+        ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers'],
+        { timeout: 8000 }
+      );
+      const prefix = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\\';
+      const names = regOut
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith(prefix) && l.length > prefix.length)
+        .map((l) => l.slice(prefix.length))
+        .filter((n) => !n.includes('\\'));
+      if (names.length > 0) {
+        return {
+          supported: true,
+          printers: names.map((name) => ({
+            name,
+            driverName: 'Windows Printer',
+            portName: 'USB/Spooler',
+            status: 'Normal',
+            isDefault: false,
+          })),
+        };
+      }
+    } catch {
+      // Continua para Fallback 2
+    }
+
+    // Fallback 2: HKCU Devices (acessível sem privilégios de administrador)
+    const { stdout: devOut } = await execFileAsync(
+      REG_EXE,
+      ['query', 'HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Devices'],
       { timeout: 8000 }
     );
-    const prefix = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\\';
-    const names = regOut
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith(prefix) && l.length > prefix.length)
-      .map((l) => l.slice(prefix.length))
-      .filter((n) => !n.includes('\\'));
-    const printers: WindowsPrinterInfo[] = names.map((name) => ({
-      name,
-      driverName: 'Windows Printer',
-      portName: 'USB/Spooler',
-      status: 'Normal',
-      isDefault: false,
-    }));
+    const printers: WindowsPrinterInfo[] = [];
+    for (const line of devOut.split(/\r?\n/)) {
+      const m = line.match(/^\s+(.+?)\s+REG_SZ\s+(.+)$/);
+      if (m) {
+        printers.push({
+          name: m[1].trim(),
+          driverName: 'Windows Printer',
+          portName: m[2].trim(),
+          status: 'Normal',
+          isDefault: false,
+        });
+      }
+    }
     return { supported: true, printers };
   }
 }
