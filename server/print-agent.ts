@@ -8,7 +8,6 @@ import {
 } from './utils/printer.ts';
 
 const PORT = Number(process.env.PRINT_AGENT_PORT ?? 3131);
-const HOST = '127.0.0.1';
 
 function setCorsHeaders(res: http.ServerResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -135,6 +134,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`Agente de impressão Mercadinho do Geleia rodando em http://${HOST}:${PORT}`);
+server.listen(PORT, () => {
+  console.log(`Agente de impressão Mercadinho do Geleia rodando em http://localhost:${PORT} (e http://127.0.0.1:${PORT})`);
 });

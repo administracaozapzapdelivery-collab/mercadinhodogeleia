@@ -58,6 +58,7 @@ export function SettingsPage() {
   });
   const [printers, setPrinters] = useState<PrinterOption[]>([]);
   const [printersSupported, setPrintersSupported] = useState<boolean>(true);
+  const [printerAgentError, setPrinterAgentError] = useState<string | null>(null);
   const [loadingPrinters, setLoadingPrinters] = useState(false);
   const [testPrintStatus, setTestPrintStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingPrint, setTestingPrint] = useState(false);
@@ -67,10 +68,14 @@ export function SettingsPage() {
 
   const loadPrinters = () => {
     setLoadingPrinters(true);
+    setPrinterAgentError(null);
     fetchAvailablePrinters()
       .then((data) => {
         setPrintersSupported(data.supported);
         setPrinters(data.printers);
+        if (!data.supported && data.error) {
+          setPrinterAgentError(data.error);
+        }
       })
       .catch(() => null)
       .finally(() => setLoadingPrinters(false));
@@ -300,7 +305,7 @@ export function SettingsPage() {
                 <p className="font-body-sm text-on-surface-variant mt-1">
                   {printersSupported
                     ? 'Impressão direta ESC/POS via Spooler do Windows (sem abrir janela do navegador).'
-                    : 'Servidor remoto detectado: será usado o diálogo de impressão do navegador.'}
+                    : `Servidor remoto detectado: será usado o diálogo de impressão do navegador.${printerAgentError ? ` (${printerAgentError})` : ''}`}
                 </p>
               </div>
 

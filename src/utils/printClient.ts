@@ -1,7 +1,7 @@
 import type { ReceiptData } from '../components/PrintableReceipt';
 import type { CompanyData } from '../types/erp';
 
-const LOCAL_AGENT_URL = 'http://127.0.0.1:3131';
+const LOCAL_AGENT_URLS = ['http://localhost:3131', 'http://127.0.0.1:3131'];
 
 export interface PrinterOption {
   name: string;
@@ -39,6 +39,7 @@ async function postJsonWithTimeout(url: string, body: unknown, timeoutMs = 4000)
 export async function fetchAvailablePrinters(): Promise<{
   supported: boolean;
   printers: PrinterOption[];
+  error?: string;
 }> {
   try {
     const res = await fetch('/api/print/printers');
@@ -52,20 +53,28 @@ export async function fetchAvailablePrinters(): Promise<{
     // Tenta o agente local
   }
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(`${LOCAL_AGENT_URL}/printers`, { signal: controller.signal });
-    clearTimeout(timer);
-    if (res.ok) {
-      const data = await res.json();
-      return { supported: Boolean(data?.supported), printers: data?.printers ?? [] };
+  let lastErr = '';
+  for (const baseUrl of LOCAL_AGENT_URLS) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(`${baseUrl}/printers`, { signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          supported: Boolean(data?.supported),
+          printers: data?.printers ?? [],
+          error: data?.error,
+        };
+      }
+      lastErr = `HTTP ${res.status} em ${baseUrl}`;
+    } catch (err) {
+      lastErr = `${baseUrl}: ${(err as Error).message || 'bloqueado ou offline'}`;
     }
-  } catch {
-    // Agente local não está rodando
   }
 
-  return { supported: false, printers: [] };
+  return { supported: false, printers: [], error: lastErr };
 }
 
 export async function printReceiptDirect(params: {
@@ -89,43 +98,43 @@ export async function printReceiptDirect(params: {
     // Tenta agente local
   }
 
-  // Modo produção (Vercel): envia direto para o agente local no Windows (127.0.0.1:3131)
-  try {
-    let printerName = params.printerName;
-    let width = params.width;
-    if (!printerName || !width) {
-      const cfgRes = await fetch('/api/settings').catch(() => null);
-      const cfgData = cfgRes?.ok ? await cfgRes.json().catch(() => null) : null;
-      if (!printerName) printerName = cfgData?.config?.nome_impressora || 'VOX(U) 1';
-      if (!width) width = cfgData?.config?.largura_bobina === '58mm' ? '58mm' : '80mm';
-    }
+  // Modo produção (Vercel): envia direto para o agente local no Windows
+  let lastAgentErr = 'Agente de impressão local não está rodando.';
+  for (const baseUrl of LOCAL_AGENT_URLS) {
+    try {
+      let printerName = params.printerName;
+      let width = params.width;
+      if (!printerName || !width) {
+        const cfgRes = await fetch('/api/settings').catch(() => null);
+        const cfgData = cfgRes?.ok ? await cfgRes.json().catch(() => null) : null;
+        if (!printerName) printerName = cfgData?.config?.nome_impressora || 'VOX(U) 1';
+        if (!width) width = cfgData?.config?.largura_bobina === '58mm' ? '58mm' : '80mm';
+      }
 
-    const { res, data } = await postJsonWithTimeout(
-      `${LOCAL_AGENT_URL}/print/receipt`,
-      {
-        receipt: params.receipt,
-        store: params.store ?? {},
-        twoCopies: params.twoCopies,
-        printerName,
-        width,
-      },
-      5000
-    );
-    if (res.ok && data?.ok) {
-      return { ok: true, printerName: data.printerName, widthMm: data.widthMm };
+      const { res, data } = await postJsonWithTimeout(
+        `${baseUrl}/print/receipt`,
+        {
+          receipt: params.receipt,
+          store: params.store ?? {},
+          twoCopies: params.twoCopies,
+          printerName,
+          width,
+        },
+        8000
+      );
+      if (res.ok && data?.ok) {
+        return { ok: true, printerName: data.printerName, widthMm: data.widthMm };
+      }
+      lastAgentErr = data?.error || `Erro HTTP ${res.status}`;
+    } catch (err) {
+      lastAgentErr = (err as Error).message || lastAgentErr;
     }
-    return {
-      ok: false,
-      fallbackBrowser: true,
-      error: data?.error || 'Agente de impressão local retornou erro.',
-    };
-  } catch {
-    return {
-      ok: false,
-      fallbackBrowser: true,
-      error: 'Agente de impressão local (127.0.0.1:3131) não está rodando.',
-    };
   }
+  return {
+    ok: false,
+    fallbackBrowser: true,
+    error: lastAgentErr,
+  };
 }
 
 export async function printTestDirect(params: {
@@ -145,21 +154,24 @@ export async function printTestDirect(params: {
     // Tenta agente local
   }
 
-  try {
-    const { res, data } = await postJsonWithTimeout(
-      `${LOCAL_AGENT_URL}/print/test`,
-      {
-        printerName: params.printerName || 'VOX(U) 1',
-        width: params.width || '80mm',
-        store: params.store ?? {},
-      },
-      5000
-    );
-    if (res.ok && data?.ok) {
-      return { ok: true, printerName: data.printerName, widthMm: data.widthMm };
+  for (const baseUrl of LOCAL_AGENT_URLS) {
+    try {
+      const { res, data } = await postJsonWithTimeout(
+        `${baseUrl}/print/test`,
+        {
+          printerName: params.printerName || 'VOX(U) 1',
+          width: params.width || '80mm',
+          store: params.store ?? {},
+        },
+        8000
+      );
+      if (res.ok && data?.ok) {
+        return { ok: true, printerName: data.printerName, widthMm: data.widthMm };
+      }
+      return { ok: false, fallbackBrowser: true, error: data?.error };
+    } catch {
+      // tenta próxima URL
     }
-    return { ok: false, fallbackBrowser: true, error: data?.error };
-  } catch {
-    return { ok: false, fallbackBrowser: true };
   }
+  return { ok: false, fallbackBrowser: true };
 }
