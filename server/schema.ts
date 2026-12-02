@@ -39,26 +39,6 @@ export async function initDatabase() {
      SET nome_impressora = 'VOX(U) 1'
      WHERE id = 1 AND (nome_impressora IS NULL OR nome_impressora = '' OR nome_impressora = 'EPSON TM-T20X — Balcão 01')`
   );
-  await pool.query(
-    'ALTER TABLE configuracoes ADD COLUMN IF NOT EXISTS mp_pix_ativo BOOLEAN NOT NULL DEFAULT TRUE'
-  );
-  await pool.query(
-    'ALTER TABLE configuracoes ADD COLUMN IF NOT EXISTS mp_public_key TEXT'
-  );
-  await pool.query(
-    'ALTER TABLE configuracoes ADD COLUMN IF NOT EXISTS mp_access_token TEXT'
-  );
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS mp_pix_pagamentos (
-      payment_id VARCHAR(64) PRIMARY KEY,
-      status VARCHAR(32) NOT NULL DEFAULT 'pending',
-      status_detail VARCHAR(64),
-      transaction_amount NUMERIC(10,2) NOT NULL DEFAULT 0.00,
-      date_approved TIMESTAMP WITH TIME ZONE,
-      created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-      updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-    )
-  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS comandas (
       id SERIAL PRIMARY KEY,
