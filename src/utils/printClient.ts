@@ -54,7 +54,7 @@ export async function fetchAvailablePrinters(): Promise<{
 
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2000);
+    const timer = setTimeout(() => controller.abort(), 8000);
     const res = await fetch(`${LOCAL_AGENT_URL}/printers`, { signal: controller.signal });
     clearTimeout(timer);
     if (res.ok) {
