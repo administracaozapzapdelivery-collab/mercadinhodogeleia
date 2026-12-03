@@ -2683,53 +2683,11 @@ async function listWindowsPrinters() {
   if (process.platform !== "win32") {
     return { supported: false, printers: [] };
   }
-  const psScript = `
-$ErrorActionPreference = 'Stop'
-$items = Get-CimInstance Win32_Printer | ForEach-Object {
-  [PSCustomObject]@{
-    name = $_.Name
-    driverName = $_.DriverName
-    portName = $_.PortName
-    status = if ($_.WorkOffline) { 'Offline' } else { 'Normal' }
-    isDefault = [bool]$_.Default
-  }
-}
-$items | ConvertTo-Json -Compress
-`.trim();
   try {
-    const stdout = await runPowerShell(psScript, 15e3);
-    const trimmed = stdout.trim();
-    if (!trimmed) return { supported: true, printers: [] };
-    const parsed = JSON.parse(trimmed);
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    return { supported: true, printers: list };
-  } catch {
-    try {
-      const { stdout: regOut } = await execFileAsync(
-        REG_EXE,
-        ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers"],
-        { timeout: 8e3 }
-      );
-      const prefix = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\\";
-      const names = regOut.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith(prefix) && l.length > prefix.length).map((l) => l.slice(prefix.length)).filter((n) => !n.includes("\\"));
-      if (names.length > 0) {
-        return {
-          supported: true,
-          printers: names.map((name) => ({
-            name,
-            driverName: "Windows Printer",
-            portName: "USB/Spooler",
-            status: "Normal",
-            isDefault: false
-          }))
-        };
-      }
-    } catch {
-    }
     const { stdout: devOut } = await execFileAsync(
       REG_EXE,
       ["query", "HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Devices"],
-      { timeout: 8e3 }
+      { timeout: 4e3 }
     );
     const printers = [];
     for (const line of devOut.split(/\r?\n/)) {
@@ -2744,8 +2702,30 @@ $items | ConvertTo-Json -Compress
         });
       }
     }
-    return { supported: true, printers };
+    if (printers.length > 0) {
+      return { supported: true, printers };
+    }
+  } catch {
   }
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+$items = Get-CimInstance Win32_Printer | ForEach-Object {
+  [PSCustomObject]@{
+    name = $_.Name
+    driverName = $_.DriverName
+    portName = $_.PortName
+    status = if ($_.WorkOffline) { 'Offline' } else { 'Normal' }
+    isDefault = [bool]$_.Default
+  }
+}
+$items | ConvertTo-Json -Compress
+`.trim();
+  const stdout = await runPowerShell(psScript, 6e3);
+  const trimmed = stdout.trim();
+  if (!trimmed) return { supported: true, printers: [] };
+  const parsed = JSON.parse(trimmed);
+  const list = Array.isArray(parsed) ? parsed : [parsed];
+  return { supported: true, printers: list };
 }
 async function sendRawToWindowsPrinter(printerName, rawBuffer) {
   if (process.platform !== "win32") {

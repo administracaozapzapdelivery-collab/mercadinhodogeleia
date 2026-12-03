@@ -416,63 +416,12 @@ export async function listWindowsPrinters(): Promise<{
     return { supported: false, printers: [] };
   }
 
-  const psScript = `
-$ErrorActionPreference = 'Stop'
-$items = Get-CimInstance Win32_Printer | ForEach-Object {
-  [PSCustomObject]@{
-    name = $_.Name
-    driverName = $_.DriverName
-    portName = $_.PortName
-    status = if ($_.WorkOffline) { 'Offline' } else { 'Normal' }
-    isDefault = [bool]$_.Default
-  }
-}
-$items | ConvertTo-Json -Compress
-`.trim();
-
+  // Consulta rápida via Registro do Windows (<100ms, evita timeout de CIM/WMI no Windows 10)
   try {
-    const stdout = await runPowerShell(psScript, 15000);
-    const trimmed = stdout.trim();
-    if (!trimmed) return { supported: true, printers: [] };
-    const parsed = JSON.parse(trimmed);
-    const list: WindowsPrinterInfo[] = Array.isArray(parsed) ? parsed : [parsed];
-    return { supported: true, printers: list };
-  } catch {
-    // Fallback 1: HKLM Printers
-    try {
-      const { stdout: regOut } = await execFileAsync(
-        REG_EXE,
-        ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers'],
-        { timeout: 8000 }
-      );
-      const prefix = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\\';
-      const names = regOut
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.startsWith(prefix) && l.length > prefix.length)
-        .map((l) => l.slice(prefix.length))
-        .filter((n) => !n.includes('\\'));
-      if (names.length > 0) {
-        return {
-          supported: true,
-          printers: names.map((name) => ({
-            name,
-            driverName: 'Windows Printer',
-            portName: 'USB/Spooler',
-            status: 'Normal',
-            isDefault: false,
-          })),
-        };
-      }
-    } catch {
-      // Continua para Fallback 2
-    }
-
-    // Fallback 2: HKCU Devices (acessível sem privilégios de administrador)
     const { stdout: devOut } = await execFileAsync(
       REG_EXE,
       ['query', 'HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Devices'],
-      { timeout: 8000 }
+      { timeout: 4000 }
     );
     const printers: WindowsPrinterInfo[] = [];
     for (const line of devOut.split(/\r?\n/)) {
@@ -487,8 +436,33 @@ $items | ConvertTo-Json -Compress
         });
       }
     }
-    return { supported: true, printers };
+    if (printers.length > 0) {
+      return { supported: true, printers };
+    }
+  } catch {
+    // Tenta PowerShell abaixo
   }
+
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+$items = Get-CimInstance Win32_Printer | ForEach-Object {
+  [PSCustomObject]@{
+    name = $_.Name
+    driverName = $_.DriverName
+    portName = $_.PortName
+    status = if ($_.WorkOffline) { 'Offline' } else { 'Normal' }
+    isDefault = [bool]$_.Default
+  }
+}
+$items | ConvertTo-Json -Compress
+`.trim();
+
+  const stdout = await runPowerShell(psScript, 6000);
+  const trimmed = stdout.trim();
+  if (!trimmed) return { supported: true, printers: [] };
+  const parsed = JSON.parse(trimmed);
+  const list: WindowsPrinterInfo[] = Array.isArray(parsed) ? parsed : [parsed];
+  return { supported: true, printers: list };
 }
 
 export async function sendRawToWindowsPrinter(
