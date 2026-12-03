@@ -9,6 +9,7 @@ import { partnersAndFinanceRouter } from './routes/partnersAndFinance.ts';
 import { notificationsRouter } from './routes/notifications.ts';
 import { printRouter } from './routes/print.ts';
 import { requireAuth, safeErrorMessage, securityHeaders } from './utils/security.ts';
+import { autoCloseExpiredShifts } from './utils/shifts.ts';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -58,6 +59,7 @@ app.get('/api/health', async (_req, res) => {
 
 app.get('/api/bootstrap', requireAuth, async (req, res) => {
   try {
+    await autoCloseExpiredShifts();
     const isAdmin = req.user!.role === 'ADMIN';
     const canManageUsers = req.user!.role === 'ADMIN' || req.user!.role === 'GERENTE';
     const [

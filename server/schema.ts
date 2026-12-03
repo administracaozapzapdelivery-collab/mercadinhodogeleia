@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { pool } from './db.ts';
+import { autoCloseExpiredShifts } from './utils/shifts.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,6 +82,9 @@ export async function initDatabase() {
   await pool.query(
     'ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS bloqueado_ate TIMESTAMP WITH TIME ZONE'
   );
+
+  // Fecha automaticamente caixas abertos de dias anteriores
+  await autoCloseExpiredShifts();
 
   // Garante registro padrão em dados_empresa
   await pool.query(`

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db.ts';
 import { logAudit } from '../utils/audit.ts';
 import { parsePositiveId, requireAuth, requireRole, safeErrorMessage } from '../utils/security.ts';
+import { autoCloseExpiredShifts } from '../utils/shifts.ts';
 
 export const partnersAndFinanceRouter = Router();
 
@@ -255,6 +256,7 @@ partnersAndFinanceRouter.delete('/suppliers/:id', requireAuth, requireRole('ADMI
 // Turnos de Caixa (Abertura exclusiva para ADMIN e Fechamento)
 partnersAndFinanceRouter.post('/shifts/open', requireAuth, requireRole('ADMIN'), async (req, res) => {
   try {
+    await autoCloseExpiredShifts();
     const { openingBalance, registerNumber, notes } = req.body;
     const inserted = await pool.query(
       `INSERT INTO caixas (numero_pdv, operador_id, valor_inicial, status, observacao_abertura)

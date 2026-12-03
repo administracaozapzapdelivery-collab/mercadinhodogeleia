@@ -19,6 +19,27 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
+
+// server/utils/shifts.ts
+async function autoCloseExpiredShifts() {
+  const result = await pool.query(`
+    UPDATE caixas
+    SET
+      data_fechamento = NOW(),
+      valor_informado_fechamento = valor_inicial + valor_sistema_dinheiro,
+      diferenca_quebra = 0.00,
+      status = 'FECHADO',
+      observacao_fechamento = COALESCE(
+        NULLIF(observacao_fechamento, ''),
+        'Fechamento autom\xE1tico por virada de dia'
+      )
+    WHERE status = 'ABERTO'
+      AND (data_abertura AT TIME ZONE 'America/Sao_Paulo')::date < (NOW() AT TIME ZONE 'America/Sao_Paulo')::date
+  `);
+  return result.rowCount ?? 0;
+}
+
+// server/schema.ts
 var __dirname = path.dirname(fileURLToPath(import.meta.url));
 async function initDatabase() {
   const candidates = [
@@ -93,6 +114,7 @@ async function initDatabase() {
   await pool.query(
     "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS bloqueado_ate TIMESTAMP WITH TIME ZONE"
   );
+  await autoCloseExpiredShifts();
   await pool.query(`
     INSERT INTO dados_empresa (id, nome_fantasia, razao_social, cnpj, nome_proprietario, telefone, whatsapp, mensagem_cupom)
     VALUES (1, 'Mercadinho do Geleia', 'Mercadinho do Geleia Ltda', '48.123.456/0001-99', 'Geleia', '(11) 99444-1234', '(11) 99444-1234', 'Obrigado pela prefer\xEAncia! Volte sempre.')
@@ -1915,6 +1937,7 @@ partnersAndFinanceRouter.delete("/suppliers/:id", requireAuth, requireRole("ADMI
 });
 partnersAndFinanceRouter.post("/shifts/open", requireAuth, requireRole("ADMIN"), async (req, res) => {
   try {
+    await autoCloseExpiredShifts();
     const { openingBalance, registerNumber, notes } = req.body;
     const inserted = await pool.query(
       `INSERT INTO caixas (numero_pdv, operador_id, valor_inicial, status, observacao_abertura)
@@ -2956,6 +2979,7 @@ app.get("/api/health", async (_req, res) => {
 });
 app.get("/api/bootstrap", requireAuth, async (req, res) => {
   try {
+    await autoCloseExpiredShifts();
     const isAdmin = req.user.role === "ADMIN";
     const canManageUsers = req.user.role === "ADMIN" || req.user.role === "GERENTE";
     const [
