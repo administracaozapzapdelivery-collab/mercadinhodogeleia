@@ -1,7 +1,13 @@
 import type { ReceiptData } from '../components/PrintableReceipt';
 import type { CompanyData } from '../types/erp';
 
-const LOCAL_AGENT_URLS = ['http://localhost:3131', 'http://127.0.0.1:3131'];
+const LOCAL_AGENT_URLS = ['http://127.0.0.1:3131', 'http://localhost:3131'];
+let preferredAgentUrl: string | null = null;
+
+function getAgentUrls(): string[] {
+  if (!preferredAgentUrl) return LOCAL_AGENT_URLS;
+  return [preferredAgentUrl, ...LOCAL_AGENT_URLS.filter((u) => u !== preferredAgentUrl)];
+}
 
 export interface PrinterOption {
   name: string;
@@ -54,13 +60,14 @@ export async function fetchAvailablePrinters(): Promise<{
   }
 
   let lastErr = '';
-  for (const baseUrl of LOCAL_AGENT_URLS) {
+  for (const baseUrl of getAgentUrls()) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       const res = await fetch(`${baseUrl}/printers`, { signal: controller.signal });
       clearTimeout(timer);
       if (res.ok) {
+        preferredAgentUrl = baseUrl;
         const data = await res.json();
         return {
           supported: Boolean(data?.supported),
@@ -100,7 +107,7 @@ export async function printReceiptDirect(params: {
 
   // Modo produção (Vercel): envia direto para o agente local no Windows
   let lastAgentErr = 'Agente de impressão local não está rodando.';
-  for (const baseUrl of LOCAL_AGENT_URLS) {
+  for (const baseUrl of getAgentUrls()) {
     try {
       let printerName = params.printerName;
       let width = params.width;
@@ -120,9 +127,10 @@ export async function printReceiptDirect(params: {
           printerName,
           width,
         },
-        8000
+        20000
       );
       if (res.ok && data?.ok) {
+        preferredAgentUrl = baseUrl;
         return { ok: true, printerName: data.printerName, widthMm: data.widthMm };
       }
       lastAgentErr = data?.error || `Erro HTTP ${res.status}`;
@@ -154,7 +162,7 @@ export async function printTestDirect(params: {
     // Tenta agente local
   }
 
-  for (const baseUrl of LOCAL_AGENT_URLS) {
+  for (const baseUrl of getAgentUrls()) {
     try {
       const { res, data } = await postJsonWithTimeout(
         `${baseUrl}/print/test`,
@@ -163,9 +171,10 @@ export async function printTestDirect(params: {
           width: params.width || '80mm',
           store: params.store ?? {},
         },
-        8000
+        20000
       );
       if (res.ok && data?.ok) {
+        preferredAgentUrl = baseUrl;
         return { ok: true, printerName: data.printerName, widthMm: data.widthMm };
       }
       return { ok: false, fallbackBrowser: true, error: data?.error };
